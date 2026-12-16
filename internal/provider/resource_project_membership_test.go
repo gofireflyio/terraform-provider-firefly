@@ -45,8 +45,7 @@ resource "firefly_project_membership" "test" {
 `, userID, email, role)
 }
 
-// Upgrading with a membership still in state: once the API answers 404, refresh drops it,
-// removing it from config applies cleanly, and keeping it in config fails with a clear error.
+// Once the members API 404s, refresh drops the membership, removing it applies cleanly, and keeping it fails clearly.
 func TestProjectMembershipResource_MembersAPIGone(t *testing.T) {
 	var gone atomic.Bool
 	server := membersServer(func(*http.Request) bool { return gone.Load() })
