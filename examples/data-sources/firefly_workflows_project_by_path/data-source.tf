@@ -20,6 +20,5 @@ output "project_details" {
     name            = data.firefly_workflows_project.by_path.name
     description     = data.firefly_workflows_project.by_path.description
     workspace_count = data.firefly_workflows_project.by_path.workspace_count
-    members_count   = data.firefly_workflows_project.by_path.members_count
   }
 }

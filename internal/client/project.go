@@ -2,6 +2,7 @@ package client
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -190,6 +191,10 @@ func (s *ProjectService) DeleteProject(id string) error {
 	return nil
 }
 
+// ErrMemberNotFound is returned when a project member, or the members API itself, is gone.
+// Projects no longer have members, so every members call ends here.
+var ErrMemberNotFound = errors.New("member not found")
+
 // ListProjectMembers retrieves all members of a project
 func (s *ProjectService) ListProjectMembers(projectID string) ([]Member, error) {
 	// Create the request
@@ -204,6 +209,10 @@ func (s *ProjectService) ListProjectMembers(projectID string) ([]Member, error) 
 		return nil, err
 	}
 	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, fmt.Errorf("failed to list project members: %w", ErrMemberNotFound)
+	}
 
 	// Handle non-200 responses
 	if resp.StatusCode != http.StatusOK {
@@ -234,6 +243,10 @@ func (s *ProjectService) AddProjectMembers(projectID string, members []Member) (
 		return nil, err
 	}
 	defer resp.Body.Close()
+
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, fmt.Errorf("failed to add project members: %w", ErrMemberNotFound)
+	}
 
 	// Handle non-201 responses
 	if resp.StatusCode != http.StatusCreated {
@@ -280,6 +293,10 @@ func (s *ProjectService) RemoveProjectMembers(projectID string, userIDs []string
 	}
 	defer resp.Body.Close()
 
+	if resp.StatusCode == http.StatusNotFound {
+		return fmt.Errorf("failed to remove project members: %w", ErrMemberNotFound)
+	}
+
 	// Handle non-204 responses
 	if resp.StatusCode != http.StatusNoContent {
 		bodyBytes, _ := io.ReadAll(resp.Body)
@@ -302,7 +319,7 @@ func (s *ProjectService) GetProjectMember(projectID, userID string) (*Member, er
 		}
 	}
 
-	return nil, fmt.Errorf("member with user ID %s not found in project %s", userID, projectID)
+	return nil, fmt.Errorf("user ID %s in project %s: %w", userID, projectID, ErrMemberNotFound)
 }
 
 // AddProjectMember adds a single member to a project

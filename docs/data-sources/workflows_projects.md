@@ -48,5 +48,5 @@ Read-Only:
 - `cron_execution_pattern` (String) - Cron pattern for scheduled executions
 - `parent_id` (String) - ID of the parent project
 - `account_id` (String) - ID of the account the project belongs to
-- `members_count` (Number) - Number of members assigned to the project
+- `members_count` (Number, Deprecated) - Always 0: projects no longer have members, and access comes from Firefly roles
 - `workspace_count` (Number) - Number of workspaces in the project

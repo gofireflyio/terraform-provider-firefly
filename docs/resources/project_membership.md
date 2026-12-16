@@ -1,6 +1,8 @@
 # firefly_project_membership Resource
 
-Manages membership of a user in a Firefly project. This resource allows you to add users to projects with specific roles.
+~> **Deprecated.** Projects no longer have members: access to a project comes from Firefly roles. Remove this resource from your configuration. Destroying it, or refreshing state that still holds it, changes nothing in Firefly.
+
+Managed membership of a user in a Firefly project.
 
 ## Example Usage
 
