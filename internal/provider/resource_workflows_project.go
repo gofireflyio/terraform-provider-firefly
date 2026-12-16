@@ -25,12 +25,12 @@ var (
 	_ resource.ResourceWithImportState = &projectResource{}
 )
 
-// NewProjectResource is a helper function to simplify the provider implementation
 const (
 	membersCountDescription = "Deprecated: projects no longer have members, so this is 0 on current Firefly versions."
 	membersCountDeprecated  = "Projects no longer have members: access comes from Firefly roles. This attribute is 0 on current Firefly versions."
 )
 
+// NewProjectResource is a helper function to simplify the provider implementation
 func NewProjectResource() resource.Resource {
 	return &projectResource{}
 }
