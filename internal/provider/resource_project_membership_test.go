@@ -49,42 +49,10 @@ resource "firefly_project_membership" "test" {
 // removing it from config applies cleanly, and keeping it in config fails with a clear error.
 func TestProjectMembershipResource_MembersAPIGone(t *testing.T) {
 	var gone atomic.Bool
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		switch {
-		case r.URL.Path == "/v2/login":
-			json.NewEncoder(w).Encode(map[string]any{"accessToken": "t", "expiresAt": time.Now().Add(time.Hour).Unix()})
-		case strings.HasSuffix(r.URL.Path, "/members") && !gone.Load():
-			switch r.Method {
-			case http.MethodGet:
-				w.Write([]byte(`[{"userId":"user1","role":"admin"}]`))
-			case http.MethodPost:
-				w.WriteHeader(http.StatusCreated)
-				w.Write([]byte(`[{"userId":"user1","role":"admin"}]`))
-			case http.MethodDelete:
-				w.WriteHeader(http.StatusNoContent)
-			}
-		default:
-			w.WriteHeader(http.StatusNotFound)
-			w.Write([]byte(`{"status":404,"error":"Not Found"}`))
-		}
-	}))
+	server := membersServer(func(*http.Request) bool { return gone.Load() })
 	defer server.Close()
 
-	providerConfig := fmt.Sprintf(`
-provider "firefly" {
-  access_key = "test-access"
-  secret_key = "test-secret"
-  api_url    = %q
-}
-`, server.URL)
-	withMembership := providerConfig + `
-resource "firefly_project_membership" "test" {
-  project_id = "test-project"
-  user_id    = "user1"
-  role       = "admin"
-}
-`
+	providerConfig, withMembership := membershipConfigs(server.URL)
 
 	resource.UnitTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
@@ -101,12 +69,7 @@ resource "firefly_project_membership" "test" {
 			},
 			{
 				Config: providerConfig,
-				Check: func(s *terraform.State) error {
-					if _, ok := s.RootModule().Resources["firefly_project_membership.test"]; ok {
-						return fmt.Errorf("membership still in state")
-					}
-					return nil
-				},
+				Check:  membershipNotInState,
 			},
 			{
 				Config:      withMembership,
@@ -114,4 +77,70 @@ resource "firefly_project_membership" "test" {
 			},
 		},
 	})
+}
+
+// A membership removed in Firefly between refresh and delete: the 404 on delete is not an error.
+func TestProjectMembershipResource_DeleteNotFound(t *testing.T) {
+	server := membersServer(func(r *http.Request) bool { return r.Method == http.MethodDelete })
+	defer server.Close()
+
+	providerConfig, withMembership := membershipConfigs(server.URL)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{Config: withMembership},
+			{Config: providerConfig, Check: membershipNotInState},
+		},
+	})
+}
+
+func membershipNotInState(s *terraform.State) error {
+	if _, ok := s.RootModule().Resources["firefly_project_membership.test"]; ok {
+		return fmt.Errorf("membership still in state")
+	}
+	return nil
+}
+
+// membersServer serves the members routes for user1 until gone reports true for a request, then answers 404.
+func membersServer(gone func(*http.Request) bool) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/v2/login":
+			json.NewEncoder(w).Encode(map[string]any{"accessToken": "t", "expiresAt": time.Now().Add(time.Hour).Unix()})
+		case strings.HasSuffix(r.URL.Path, "/members") && !gone(r):
+			switch r.Method {
+			case http.MethodGet:
+				w.Write([]byte(`[{"userId":"user1","role":"admin"}]`))
+			case http.MethodPost:
+				w.WriteHeader(http.StatusCreated)
+				w.Write([]byte(`[{"userId":"user1","role":"admin"}]`))
+			case http.MethodDelete:
+				w.WriteHeader(http.StatusNoContent)
+			}
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			w.Write([]byte(`{"status":404,"error":"Not Found"}`))
+		}
+	}))
+}
+
+func membershipConfigs(apiURL string) (providerConfig, withMembership string) {
+	providerConfig = fmt.Sprintf(`
+provider "firefly" {
+  access_key = "test-access"
+  secret_key = "test-secret"
+  api_url    = %q
+}
+`, apiURL)
+	withMembership = providerConfig + `
+resource "firefly_project_membership" "test" {
+  project_id = "test-project"
+  user_id    = "user1"
+  role       = "admin"
+}
+`
+
+	return providerConfig, withMembership
 }

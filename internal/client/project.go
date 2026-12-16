@@ -211,7 +211,8 @@ func (s *ProjectService) ListProjectMembers(projectID string) ([]Member, error) 
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusNotFound {
-		return nil, fmt.Errorf("failed to list project members: %w", ErrMemberNotFound)
+		bodyBytes, _ := io.ReadAll(resp.Body)
+		return nil, fmt.Errorf("failed to list project members: %s (status code: %d): %w", string(bodyBytes), resp.StatusCode, ErrMemberNotFound)
 	}
 
 	// Handle non-200 responses
@@ -245,7 +246,8 @@ func (s *ProjectService) AddProjectMembers(projectID string, members []Member) (
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusNotFound {
-		return nil, fmt.Errorf("failed to add project members: %w", ErrMemberNotFound)
+		bodyBytes, _ := io.ReadAll(resp.Body)
+		return nil, fmt.Errorf("failed to add project members: %s (status code: %d): %w", string(bodyBytes), resp.StatusCode, ErrMemberNotFound)
 	}
 
 	// Handle non-201 responses
@@ -294,7 +296,8 @@ func (s *ProjectService) RemoveProjectMembers(projectID string, userIDs []string
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusNotFound {
-		return fmt.Errorf("failed to remove project members: %w", ErrMemberNotFound)
+		bodyBytes, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("failed to remove project members: %s (status code: %d): %w", string(bodyBytes), resp.StatusCode, ErrMemberNotFound)
 	}
 
 	// Handle non-204 responses

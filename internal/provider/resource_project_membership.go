@@ -21,7 +21,14 @@ var _ resource.Resource = &ProjectMembershipResource{}
 var _ resource.ResourceWithImportState = &ProjectMembershipResource{}
 
 const membershipRetired = "Projects no longer have members: access to a project comes from Firefly roles. " +
-	"Remove this resource from your configuration; destroying it changes nothing in Firefly."
+	"On a Firefly version without project members this resource does nothing; on an older version that still has them, " +
+	"destroying it removes the user from the project. To drop it from state without touching Firefly, use a removed block " +
+	"with lifecycle { destroy = false }, or terraform state rm."
+
+func membersAPINotFound(err error) string {
+	return fmt.Sprintf("The members API answered 404: either this Firefly version has no project members, or the project does not exist. "+
+		"%s\n\n%s", membershipRetired, err)
+}
 
 func NewProjectMembershipResource() resource.Resource {
 	return &ProjectMembershipResource{}
@@ -137,7 +144,7 @@ func (r *ProjectMembershipResource) Create(ctx context.Context, req resource.Cre
 
 	addedMember, err := r.client.Projects.AddProjectMember(data.ProjectID.ValueString(), member)
 	if errors.Is(err, client.ErrMemberNotFound) {
-		resp.Diagnostics.AddError("Project membership is no longer supported", membershipRetired)
+		resp.Diagnostics.AddError("Project membership is no longer supported", membersAPINotFound(err))
 		return
 	}
 	if err != nil {
@@ -182,6 +189,11 @@ func (r *ProjectMembershipResource) Read(ctx context.Context, req resource.ReadR
 	member, err := r.client.Projects.GetProjectMember(data.ProjectID.ValueString(), data.UserID.ValueString())
 	if err != nil {
 		if errors.Is(err, client.ErrMemberNotFound) {
+			tflog.Warn(ctx, "Project member not found, removing from state", map[string]interface{}{
+				"project_id": data.ProjectID.ValueString(),
+				"user_id":    data.UserID.ValueString(),
+				"error":      err.Error(),
+			})
 			resp.State.RemoveResource(ctx)
 			return
 		}
@@ -236,7 +248,7 @@ func (r *ProjectMembershipResource) Update(ctx context.Context, req resource.Upd
 
 	updatedMember, err := r.client.Projects.UpdateProjectMember(data.ProjectID.ValueString(), member)
 	if errors.Is(err, client.ErrMemberNotFound) {
-		resp.Diagnostics.AddError("Project membership is no longer supported", membershipRetired)
+		resp.Diagnostics.AddError("Project membership is no longer supported", membersAPINotFound(err))
 		return
 	}
 	if err != nil {

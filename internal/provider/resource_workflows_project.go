@@ -115,8 +115,8 @@ func (r *projectResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 				},
 			},
 			"members_count": schema.Int64Attribute{
-				Description:        "Deprecated: projects no longer have members, so this is always 0.",
-				DeprecationMessage: "Projects no longer have members: access comes from Firefly roles. This attribute is always 0.",
+				Description:        "Deprecated: projects no longer have members, so this is 0 on current Firefly versions.",
+				DeprecationMessage: "Projects no longer have members: access comes from Firefly roles. This attribute is 0 on current Firefly versions.",
 				Computed:           true,
 			},
 			"workspace_count": schema.Int64Attribute{
