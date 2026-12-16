@@ -194,6 +194,8 @@ func (r *ProjectMembershipResource) Read(ctx context.Context, req resource.ReadR
 				"user_id":    data.UserID.ValueString(),
 				"error":      err.Error(),
 			})
+			resp.Diagnostics.AddWarning("Project membership removed from state",
+				fmt.Sprintf("Firefly has no member %s on project %s. %s", data.UserID.ValueString(), data.ProjectID.ValueString(), membershipRetired))
 			resp.State.RemoveResource(ctx)
 			return
 		}
