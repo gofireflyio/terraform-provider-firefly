@@ -96,8 +96,9 @@ func (d *projectsDataSource) Schema(_ context.Context, _ datasource.SchemaReques
 							Computed:    true,
 						},
 						"members_count": schema.Int64Attribute{
-							Description: "Number of members assigned to the project",
-							Computed:    true,
+							Description:        membersCountDescription,
+							DeprecationMessage: membersCountDeprecated,
+							Computed:           true,
 						},
 						"workspace_count": schema.Int64Attribute{
 							Description: "Number of workspaces in the project",

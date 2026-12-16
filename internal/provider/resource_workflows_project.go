@@ -25,6 +25,11 @@ var (
 	_ resource.ResourceWithImportState = &projectResource{}
 )
 
+const (
+	membersCountDescription = "Deprecated: projects no longer have members, so this is 0 on current Firefly versions."
+	membersCountDeprecated  = "Projects no longer have members: access comes from Firefly roles. This attribute is 0 on current Firefly versions."
+)
+
 // NewProjectResource is a helper function to simplify the provider implementation
 func NewProjectResource() resource.Resource {
 	return &projectResource{}
@@ -115,8 +120,9 @@ func (r *projectResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 				},
 			},
 			"members_count": schema.Int64Attribute{
-				Description: "Number of members assigned to the project",
-				Computed:    true,
+				Description:        membersCountDescription,
+				DeprecationMessage: membersCountDeprecated,
+				Computed:           true,
 			},
 			"workspace_count": schema.Int64Attribute{
 				Description: "Number of workspaces in the project",

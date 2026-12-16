@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -18,6 +19,16 @@ import (
 // Ensure provider defined types fully satisfy framework interfaces.
 var _ resource.Resource = &ProjectMembershipResource{}
 var _ resource.ResourceWithImportState = &ProjectMembershipResource{}
+
+const membershipRetired = "Projects no longer have members: access to a project comes from Firefly roles. " +
+	"On a Firefly version without project members this resource does nothing; on an older version that still has them, " +
+	"destroying it removes the user from the project. To drop it from state without touching Firefly, use a removed block " +
+	"with lifecycle { destroy = false }, or terraform state rm."
+
+func membersAPINotFound(err error) string {
+	return fmt.Sprintf("The members API answered 404: either this Firefly version has no project members, or the project does not exist. "+
+		"%s\n\n%s", membershipRetired, err)
+}
 
 func NewProjectMembershipResource() resource.Resource {
 	return &ProjectMembershipResource{}
@@ -44,7 +55,8 @@ func (r *ProjectMembershipResource) Metadata(ctx context.Context, req resource.M
 func (r *ProjectMembershipResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
 		// This description is used by the documentation generator and the language server.
-		MarkdownDescription: "Manages membership of a user in a Firefly project. This resource allows you to add users to projects with specific roles.",
+		MarkdownDescription: "**Deprecated.** " + membershipRetired,
+		DeprecationMessage:  membershipRetired,
 
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
@@ -131,6 +143,10 @@ func (r *ProjectMembershipResource) Create(ctx context.Context, req resource.Cre
 	})
 
 	addedMember, err := r.client.Projects.AddProjectMember(data.ProjectID.ValueString(), member)
+	if errors.Is(err, client.ErrMemberNotFound) {
+		resp.Diagnostics.AddError("Project membership is no longer supported", membersAPINotFound(err))
+		return
+	}
 	if err != nil {
 		resp.Diagnostics.AddError("Client Error", fmt.Sprintf("Unable to add member to project, got error: %s", err))
 		return
@@ -172,8 +188,14 @@ func (r *ProjectMembershipResource) Read(ctx context.Context, req resource.ReadR
 	// Get the member from the project
 	member, err := r.client.Projects.GetProjectMember(data.ProjectID.ValueString(), data.UserID.ValueString())
 	if err != nil {
-		if strings.Contains(err.Error(), "not found") {
-			// Member has been removed outside of Terraform
+		if errors.Is(err, client.ErrMemberNotFound) {
+			tflog.Warn(ctx, "Project member not found, removing from state", map[string]interface{}{
+				"project_id": data.ProjectID.ValueString(),
+				"user_id":    data.UserID.ValueString(),
+				"error":      err.Error(),
+			})
+			resp.Diagnostics.AddWarning("Project membership removed from state",
+				fmt.Sprintf("Firefly has no member %s on project %s. %s", data.UserID.ValueString(), data.ProjectID.ValueString(), membershipRetired))
 			resp.State.RemoveResource(ctx)
 			return
 		}
@@ -227,6 +249,10 @@ func (r *ProjectMembershipResource) Update(ctx context.Context, req resource.Upd
 	})
 
 	updatedMember, err := r.client.Projects.UpdateProjectMember(data.ProjectID.ValueString(), member)
+	if errors.Is(err, client.ErrMemberNotFound) {
+		resp.Diagnostics.AddError("Project membership is no longer supported", membersAPINotFound(err))
+		return
+	}
 	if err != nil {
 		resp.Diagnostics.AddError("Client Error", fmt.Sprintf("Unable to update project member, got error: %s", err))
 		return
@@ -269,12 +295,9 @@ func (r *ProjectMembershipResource) Delete(ctx context.Context, req resource.Del
 	})
 
 	err := r.client.Projects.RemoveProjectMember(data.ProjectID.ValueString(), data.UserID.ValueString())
-	if err != nil {
-		// If member is already gone, don't error
-		if !strings.Contains(err.Error(), "not found") {
-			resp.Diagnostics.AddError("Client Error", fmt.Sprintf("Unable to remove member from project, got error: %s", err))
-			return
-		}
+	if err != nil && !errors.Is(err, client.ErrMemberNotFound) {
+		resp.Diagnostics.AddError("Client Error", fmt.Sprintf("Unable to remove member from project, got error: %s", err))
+		return
 	}
 
 	tflog.Trace(ctx, "Deleted project membership resource")

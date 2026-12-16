@@ -2,6 +2,7 @@ package client
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -190,6 +191,18 @@ func (s *ProjectService) DeleteProject(id string) error {
 	return nil
 }
 
+// ErrMemberNotFound is returned when a project member, or the members API itself, is gone.
+var ErrMemberNotFound = errors.New("member not found")
+
+func membersError(op string, resp *http.Response) error {
+	bodyBytes, _ := io.ReadAll(resp.Body)
+	err := fmt.Errorf("failed to %s project members: %s (status code: %d)", op, string(bodyBytes), resp.StatusCode)
+	if resp.StatusCode == http.StatusNotFound {
+		return fmt.Errorf("%w: %w", err, ErrMemberNotFound)
+	}
+	return err
+}
+
 // ListProjectMembers retrieves all members of a project
 func (s *ProjectService) ListProjectMembers(projectID string) ([]Member, error) {
 	// Create the request
@@ -207,8 +220,7 @@ func (s *ProjectService) ListProjectMembers(projectID string) ([]Member, error) 
 
 	// Handle non-200 responses
 	if resp.StatusCode != http.StatusOK {
-		bodyBytes, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("failed to list project members: %s (status code: %d)", string(bodyBytes), resp.StatusCode)
+		return nil, membersError("list", resp)
 	}
 
 	// Parse the response
@@ -237,8 +249,7 @@ func (s *ProjectService) AddProjectMembers(projectID string, members []Member) (
 
 	// Handle non-201 responses
 	if resp.StatusCode != http.StatusCreated {
-		bodyBytes, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("failed to add project members: %s (status code: %d)", string(bodyBytes), resp.StatusCode)
+		return nil, membersError("add", resp)
 	}
 
 	// Parse the response - try to decode as array first, fall back to success message
@@ -282,8 +293,7 @@ func (s *ProjectService) RemoveProjectMembers(projectID string, userIDs []string
 
 	// Handle non-204 responses
 	if resp.StatusCode != http.StatusNoContent {
-		bodyBytes, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("failed to remove project members: %s (status code: %d)", string(bodyBytes), resp.StatusCode)
+		return membersError("remove", resp)
 	}
 
 	return nil
@@ -302,7 +312,7 @@ func (s *ProjectService) GetProjectMember(projectID, userID string) (*Member, er
 		}
 	}
 
-	return nil, fmt.Errorf("member with user ID %s not found in project %s", userID, projectID)
+	return nil, fmt.Errorf("user ID %s in project %s: %w", userID, projectID, ErrMemberNotFound)
 }
 
 // AddProjectMember adds a single member to a project

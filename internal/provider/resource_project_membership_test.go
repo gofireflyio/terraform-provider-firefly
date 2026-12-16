@@ -1,46 +1,30 @@
 package provider
 
 import (
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"regexp"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
 )
 
+// The members API is gone: creating a membership against a real Firefly API must fail clearly.
 func TestAccProjectMembershipResource(t *testing.T) {
 	resource.Test(t, resource.TestCase{
 		PreCheck:                 func() { testAccPreCheck(t) },
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
-			// Create and Read testing
 			{
-				Config: testAccProjectMembershipResourceConfig("test-user@example.com", "user123", "member"),
-				Check: resource.ComposeAggregateTestCheckFunc(
-					resource.TestCheckResourceAttr("firefly_project_membership.test", "email", "test-user@example.com"),
-					resource.TestCheckResourceAttr("firefly_project_membership.test", "user_id", "user123"),
-					resource.TestCheckResourceAttr("firefly_project_membership.test", "role", "member"),
-					resource.TestCheckResourceAttrSet("firefly_project_membership.test", "project_id"),
-					resource.TestCheckResourceAttrSet("firefly_project_membership.test", "id"),
-				),
+				Config:      testAccProjectMembershipResourceConfig("test-user@example.com", "user123", "member"),
+				ExpectError: regexp.MustCompile("Project membership is no longer supported"),
 			},
-			// ImportState testing
-			{
-				ResourceName:      "firefly_project_membership.test",
-				ImportState:       true,
-				ImportStateVerify: true,
-				ImportStateIdFunc: testAccProjectMembershipImportStateIdFunc("firefly_project_membership.test"),
-			},
-			// Update and Read testing
-			{
-				Config: testAccProjectMembershipResourceConfig("test-user@example.com", "user123", "admin"),
-				Check: resource.ComposeAggregateTestCheckFunc(
-					resource.TestCheckResourceAttr("firefly_project_membership.test", "email", "test-user@example.com"),
-					resource.TestCheckResourceAttr("firefly_project_membership.test", "user_id", "user123"),
-					resource.TestCheckResourceAttr("firefly_project_membership.test", "role", "admin"),
-				),
-			},
-			// Delete testing automatically occurs in TestCase
 		},
 	})
 }
@@ -61,20 +45,101 @@ resource "firefly_project_membership" "test" {
 `, userID, email, role)
 }
 
-func testAccProjectMembershipImportStateIdFunc(resourceName string) resource.ImportStateIdFunc {
-	return func(s *terraform.State) (string, error) {
-		rs, ok := s.RootModule().Resources[resourceName]
-		if !ok {
-			return "", fmt.Errorf("Resource not found: %s", resourceName)
-		}
+// Once the members API 404s, refresh drops the membership, removing it applies cleanly, and keeping it fails clearly.
+func TestProjectMembershipResource_MembersAPIGone(t *testing.T) {
+	var gone atomic.Bool
+	server := membersServer(func(*http.Request) bool { return gone.Load() })
+	defer server.Close()
 
-		projectID := rs.Primary.Attributes["project_id"]
-		userID := rs.Primary.Attributes["user_id"]
+	providerConfig, withMembership := membershipConfigs(server.URL)
 
-		if projectID == "" || userID == "" {
-			return "", fmt.Errorf("project_id or user_id is not set")
-		}
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config: withMembership,
+				Check:  resource.TestCheckResourceAttr("firefly_project_membership.test", "id", "test-project:user1"),
+			},
+			{
+				PreConfig:          func() { gone.Store(true) },
+				Config:             withMembership,
+				PlanOnly:           true,
+				ExpectNonEmptyPlan: true,
+			},
+			{
+				Config: providerConfig,
+				Check:  membershipNotInState,
+			},
+			{
+				Config:      withMembership,
+				ExpectError: regexp.MustCompile("Project membership is no longer supported"),
+			},
+		},
+	})
+}
 
-		return fmt.Sprintf("%s:%s", projectID, userID), nil
+// A membership removed in Firefly between refresh and delete: the 404 on delete is not an error.
+func TestProjectMembershipResource_DeleteNotFound(t *testing.T) {
+	server := membersServer(func(r *http.Request) bool { return r.Method == http.MethodDelete })
+	defer server.Close()
+
+	providerConfig, withMembership := membershipConfigs(server.URL)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{Config: withMembership},
+			{Config: providerConfig, Check: membershipNotInState},
+		},
+	})
+}
+
+func membershipNotInState(s *terraform.State) error {
+	if _, ok := s.RootModule().Resources["firefly_project_membership.test"]; ok {
+		return fmt.Errorf("membership still in state")
 	}
+	return nil
+}
+
+// membersServer serves the members routes for user1 until gone reports true for a request, then answers 404.
+func membersServer(gone func(*http.Request) bool) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/v2/login":
+			json.NewEncoder(w).Encode(map[string]any{"accessToken": "t", "expiresAt": time.Now().Add(time.Hour).Unix()})
+		case strings.HasSuffix(r.URL.Path, "/members") && !gone(r):
+			switch r.Method {
+			case http.MethodGet:
+				w.Write([]byte(`[{"userId":"user1","role":"admin"}]`))
+			case http.MethodPost:
+				w.WriteHeader(http.StatusCreated)
+				w.Write([]byte(`[{"userId":"user1","role":"admin"}]`))
+			case http.MethodDelete:
+				w.WriteHeader(http.StatusNoContent)
+			}
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			w.Write([]byte(`{"status":404,"error":"Not Found"}`))
+		}
+	}))
+}
+
+func membershipConfigs(apiURL string) (providerConfig, withMembership string) {
+	providerConfig = fmt.Sprintf(`
+provider "firefly" {
+  access_key = "test-access"
+  secret_key = "test-secret"
+  api_url    = %q
+}
+`, apiURL)
+	withMembership = providerConfig + `
+resource "firefly_project_membership" "test" {
+  project_id = "test-project"
+  user_id    = "user1"
+  role       = "admin"
+}
+`
+
+	return providerConfig, withMembership
 }

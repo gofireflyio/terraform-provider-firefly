@@ -2,6 +2,7 @@ package client
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"testing"
 	"time"
@@ -545,8 +546,8 @@ func TestProjectService_GetProjectMember(t *testing.T) {
 
 	// Test getting non-existent member
 	_, err = client.Projects.GetProjectMember("test-project", "nonexistent")
-	if err == nil {
-		t.Error("Expected error for nonexistent member")
+	if !errors.Is(err, ErrMemberNotFound) {
+		t.Errorf("Expected ErrMemberNotFound for nonexistent member, got %v", err)
 	}
 }
 
@@ -594,5 +595,123 @@ func TestProjectService_RemoveProjectMember(t *testing.T) {
 	err = client.Projects.RemoveProjectMember("test-project", "user1")
 	if err != nil {
 		t.Fatalf("RemoveProjectMember failed: %v", err)
+	}
+}
+
+func TestProjectService_MembersRouteGone(t *testing.T) {
+	mockServer := NewMockServer()
+	defer mockServer.Close()
+
+	mockServer.AddHandler("/v2/login", func(w http.ResponseWriter, r *http.Request) {
+		authResp := AuthResponse{AccessToken: "test-token", ExpiresAt: time.Now().Add(time.Hour).Unix()}
+		json.NewEncoder(w).Encode(authResp)
+	})
+	mockServer.AddHandler("/v2/runners/projects/test-project/members", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		w.Write([]byte(`{"status":404,"error":"Not Found"}`))
+	})
+
+	client, err := NewClient(Config{
+		AccessKey: "test-access",
+		SecretKey: "test-secret",
+		APIURL:    mockServer.URL(),
+	})
+	if err != nil {
+		t.Fatalf("Failed to create client: %v", err)
+	}
+
+	calls := map[string]func() error{
+		"list": func() error {
+			_, err := client.Projects.ListProjectMembers("test-project")
+			return err
+		},
+		"get": func() error {
+			_, err := client.Projects.GetProjectMember("test-project", "user1")
+			return err
+		},
+		"add": func() error {
+			_, err := client.Projects.AddProjectMember("test-project", Member{UserID: "user1", Role: "admin"})
+			return err
+		},
+		"update": func() error {
+			_, err := client.Projects.UpdateProjectMember("test-project", Member{UserID: "user1", Role: "admin"})
+			return err
+		},
+		"remove": func() error {
+			return client.Projects.RemoveProjectMember("test-project", "user1")
+		},
+	}
+	for name, call := range calls {
+		t.Run(name, func(t *testing.T) {
+			if err := call(); !errors.Is(err, ErrMemberNotFound) {
+				t.Errorf("Expected ErrMemberNotFound, got %v", err)
+			}
+		})
+	}
+}
+
+func TestProjectService_MembersErrorsOtherThanNotFound(t *testing.T) {
+	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusInternalServerError} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			mockServer := NewMockServer()
+			defer mockServer.Close()
+
+			mockServer.AddHandler("/v2/login", func(w http.ResponseWriter, r *http.Request) {
+				authResp := AuthResponse{AccessToken: "test-token", ExpiresAt: time.Now().Add(time.Hour).Unix()}
+				json.NewEncoder(w).Encode(authResp)
+			})
+			mockServer.AddHandler("/v2/runners/projects/test-project/members", func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(status)
+			})
+
+			client, err := NewClient(Config{
+				AccessKey: "test-access",
+				SecretKey: "test-secret",
+				APIURL:    mockServer.URL(),
+			})
+			if err != nil {
+				t.Fatalf("Failed to create client: %v", err)
+			}
+
+			if _, err := client.Projects.GetProjectMember("test-project", "user1"); err == nil || errors.Is(err, ErrMemberNotFound) {
+				t.Errorf("get: expected an error other than ErrMemberNotFound, got %v", err)
+			}
+			if _, err := client.Projects.AddProjectMember("test-project", Member{UserID: "user1", Role: "admin"}); err == nil || errors.Is(err, ErrMemberNotFound) {
+				t.Errorf("add: expected an error other than ErrMemberNotFound, got %v", err)
+			}
+			if err := client.Projects.RemoveProjectMember("test-project", "user1"); err == nil || errors.Is(err, ErrMemberNotFound) {
+				t.Errorf("remove: expected an error other than ErrMemberNotFound, got %v", err)
+			}
+		})
+	}
+}
+
+func TestProjectService_UpdateProjectMember_AddNotFound(t *testing.T) {
+	mockServer := NewMockServer()
+	defer mockServer.Close()
+
+	mockServer.AddHandler("/v2/login", func(w http.ResponseWriter, r *http.Request) {
+		authResp := AuthResponse{AccessToken: "test-token", ExpiresAt: time.Now().Add(time.Hour).Unix()}
+		json.NewEncoder(w).Encode(authResp)
+	})
+	mockServer.AddHandler("/v2/runners/projects/test-project/members", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodDelete {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	})
+
+	client, err := NewClient(Config{
+		AccessKey: "test-access",
+		SecretKey: "test-secret",
+		APIURL:    mockServer.URL(),
+	})
+	if err != nil {
+		t.Fatalf("Failed to create client: %v", err)
+	}
+
+	if _, err := client.Projects.UpdateProjectMember("test-project", Member{UserID: "user1", Role: "admin"}); !errors.Is(err, ErrMemberNotFound) {
+		t.Errorf("Expected ErrMemberNotFound, got %v", err)
 	}
 }
